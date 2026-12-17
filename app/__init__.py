@@ -1,0 +1,1 @@
+"""OSMINTFrontEnd package."""

@@ -1,0 +1,28 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime logs
+*.log
+logs/
+
+# Local internal handoff specs (excluded from repository)
+BACKEND_API_REFERENCE.md
+EVAL_FEATURE_SPEC.md
+
+# IDE & OS artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

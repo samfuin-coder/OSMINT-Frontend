@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OSMINTFrontEnd — Control Center</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>OSMINTFrontEnd</h1>
+      <div class="subtitle">MacroWatcher • GeoPolWatcher • CountryWatcher</div>
+    </div>
+    <div class="status-pills">
+      <span id="pill-proxy" class="pill">Proxy: …</span>
+      <span id="pill-llm" class="pill">LLM: …</span>
+      <span id="pill-transcripts" class="pill">Transkripte: …</span>
+      <span id="pill-run" class="pill">Lauf: Bereit</span>
+      <button id="btn-refresh-status" class="btn btn-sm" type="button">Status aktualisieren</button>
+    </div>
+  </header>
+
+  <nav class="nav-tabs">
+    <button class="tab-btn active" data-tab="dashboard" type="button">Dashboard &amp; Läufe</button>
+    <button class="tab-btn" data-tab="eval" type="button">Video-Evaluierung (Sandbox)</button>
+    <button class="tab-btn" data-tab="ingest" type="button">Einzelvideos einspeisen</button>
+    <button class="tab-btn" data-tab="catalog" type="button">Kanäle &amp; Analysten</button>
+    <button class="tab-btn" data-tab="briefing" type="button">7-Tage-Briefing</button>
+    <button class="tab-btn" data-tab="reports" type="button">Reports</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: DASHBOARD & RUNS -->
+    <section id="tab-dashboard" class="tab-panel active">
+      <div id="status-error-banner" class="banner err hidden"></div>
+
+      <div id="watcher-cards" class="grid-3"></div>
+
+      <!-- Read-Only New Video Check -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Vorschau: Neue Videos prüfen (100 % Read-Only)</h2>
+            <div class="muted">Prüft YouTube-Feeds über den Proxy inkl. Analystenfilter und Shared Pool, ohne <code>state.json</code>, Transkript-Cache oder LLM anzufassen.</div>
+          </div>
+          <div class="checks">
+            <label class="check-item"><input type="checkbox" class="check-watcher" value="macro" checked /> Macro</label>
+            <label class="check-item"><input type="checkbox" class="check-watcher" value="geopol" checked /> GeoPol</label>
+            <label class="check-item"><input type="checkbox" class="check-watcher" value="country" checked /> Country</label>
+            <button id="btn-check-new" class="btn btn-primary" type="button">Neue Videos jetzt prüfen</button>
+          </div>
+        </div>
+        <div id="check-new-status" class="muted small"></div>
+        <div id="check-progress-box" class="progress-box hidden"></div>
+        <div id="check-new-result" class="hidden"></div>
+      </div>
+
+      <!-- Run Trigger & Run Stats -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Pipeline-Lauf starten &amp; Laufstats</h2>
+            <div class="muted">Bei Mehrfachauswahl gilt automatisch die kanonische Reihenfolge <code>macro → geopol → country</code>.</div>
+          </div>
+        </div>
+
+        <form id="run-form">
+          <div class="form-row">
+            <div class="field" style="min-width: 240px;">
+              <label>Ziel-Watcher</label>
+              <div class="checks">
+                <label class="check-item"><input type="checkbox" class="run-watcher" value="macro" checked /> Macro</label>
+                <label class="check-item"><input type="checkbox" class="run-watcher" value="geopol" checked /> GeoPol</label>
+                <label class="check-item"><input type="checkbox" class="run-watcher" value="country" checked /> Country</label>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="run-mode">Modus</label>
+              <select id="run-mode">
+                <option value="full">full — Scan + Transkripte + Extraktion + Reports</option>
+                <option value="fetch">fetch — Nur Scan + Transkripte</option>
+                <option value="extract">extract — Nur offene Videos extrahieren + Reports</option>
+                <option value="report">report — Nur Reports lokal neu bauen (0 Token)</option>
+                <option value="rescan">rescan — Kanäle ab Datum erneut scannen</option>
+                <option value="archive">archive — Abgelaufene Einträge archivieren</option>
+                <optgroup label="Spezialmodi (nur CountryWatcher)">
+                  <option value="cache-only">cache-only — Nur Shared-Transcript-Pool prüfen</option>
+                  <option value="channels-only">channels-only — Nur eigene Country-Kanäle scannen</option>
+                  <option value="backfill-dates">backfill-dates — Fehlende published_at-Daten nachladen</option>
+                  <option value="regroup-issues">regroup-issues — Issue-Topics per LLM neu ordnen</option>
+                </optgroup>
+              </select>
+            </div>
+
+            <div id="rescan-date-wrap" class="field hidden" style="max-width: 190px;">
+              <label for="run-rescan-date">Rescan ab Datum</label>
+              <input id="run-rescan-date" type="date" />
+            </div>
+
+            <div class="field" style="max-width: 220px;">
+              <label for="run-provider">LLM-Provider (Override)</label>
+              <select id="run-provider">
+                <option value="">Standard (settings.json)</option>
+                <option value="gemini">gemini</option>
+                <option value="openrouter">openrouter</option>
+                <option value="mock">mock (Offline-Test)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row" style="justify-content: space-between; align-items: center;">
+            <label class="check-item">
+              <input id="run-dry-run" type="checkbox" />
+              Dry-Run (Simulation)
+            </label>
+            <button id="btn-start-run" class="btn btn-primary" type="submit">Lauf starten</button>
+          </div>
+          <div id="run-form-error" class="banner err hidden"></div>
+        </form>
+
+        <div id="run-live-panel" class="hidden" style="margin-top: 1rem;">
+          <div id="run-summary-banner" class="banner info"></div>
+          <div id="run-progress-box" class="progress-box hidden"></div>
+          <div id="run-metrics-grid" class="grid-3"></div>
+          <details open>
+            <summary>Live-Log &amp; Meldungen</summary>
+            <pre id="run-logs" class="log-box" style="margin-top: 0.6rem;"></pre>
+          </details>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Persistentes Diagnose-Log</h2>
+            <div id="diag-log-path" class="muted small">Zeigt <code>logs/frontend.log</code> (inkl. Tracebacks &amp; <code>[ORIGIN=BACKEND|FRONTEND]</code>).</div>
+          </div>
+          <button id="btn-refresh-diag-logs" class="btn btn-sm" type="button">Log laden / aktualisieren</button>
+        </div>
+        <details id="diag-log-details">
+          <summary>Letzte 250 Logzeilen einblenden</summary>
+          <pre id="diag-log-box" class="log-box" style="margin-top: 0.6rem;">Noch nicht geladen.</pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- TAB 2: SINGLE/MULTI VIDEO INGESTION -->
+    <section id="tab-ingest" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Einzelvideos oder mehrere Videos einspeisen</h2>
+            <div class="muted">Speist YouTube-Links oder 11-stellige Video-IDs als <code>manual_import</code> ein, ohne Kanäle oder Analysten dauerhaft zu hinterlegen.</div>
+          </div>
+        </div>
+
+        <form id="ingest-form">
+          <div class="field" style="margin-bottom: 0.9rem;">
+            <label for="ingest-input">YouTube-URLs oder Video-IDs (getrennt durch Zeilenumbruch, Komma oder Leerzeichen)</label>
+            <textarea id="ingest-input" placeholder="https://www.youtube.com/watch?v=...&#10;https://youtu.be/...&#10;dQw4w9WgXcQ"></textarea>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label>Ziel-Watcher</label>
+              <div class="checks">
+                <label class="check-item"><input type="checkbox" class="ingest-target" value="macro" checked /> Macro</label>
+                <label class="check-item"><input type="checkbox" class="ingest-target" value="geopol" checked /> GeoPol</label>
+                <label class="check-item"><input type="checkbox" class="ingest-target" value="country" checked /> Country</label>
+              </div>
+            </div>
+
+            <div class="field" style="max-width: 220px;">
+              <label for="ingest-provider">LLM-Provider (falls Sofort-Extraktion)</label>
+              <select id="ingest-provider">
+                <option value="">Standard (settings.json)</option>
+                <option value="gemini">gemini</option>
+                <option value="openrouter">openrouter</option>
+                <option value="mock">mock (Offline-Test)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row" style="justify-content: space-between; align-items: center;">
+            <div class="checks">
+              <label class="check-item"><input id="ingest-extract" type="checkbox" checked /> Sofort extrahieren &amp; Reports aktualisieren (<code>extract_now</code>)</label>
+              <label class="check-item"><input id="ingest-force" type="checkbox" /> Bereits bekannte Videos erneut verarbeiten (<code>force</code>)</label>
+              <label class="check-item"><input id="ingest-dry-run" type="checkbox" /> Nur prüfen (<code>dry_run</code>)</label>
+            </div>
+            <button id="btn-ingest-submit" class="btn btn-primary" type="submit">Videos einspeisen</button>
+          </div>
+        </form>
+
+        <div id="ingest-error" class="banner err hidden" style="margin-top: 0.75rem;"></div>
+        <div id="ingest-progress-box" class="progress-box hidden"></div>
+        <div id="ingest-result" class="hidden" style="margin-top: 1rem;"></div>
+        <details id="ingest-logs-wrap" class="hidden" open>
+          <summary>Live-Log &amp; Meldungen (Einspeisung)</summary>
+          <pre id="ingest-logs" class="log-box" style="margin-top: 0.6rem;"></pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- TAB: SANDBOX EVALUATION -->
+    <section id="tab-eval" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Video in Sandbox evaluieren (ohne Produktivdaten zu verändern)</h2>
+            <div class="muted">Testet beliebige YouTube-Videos gegen ausgewählte Watcher. Ergebnisse landen isoliert in <code>data/eval/</code> und <code>reports/eval_preview.html</code> und können per 1-Klick übernommen werden.</div>
+          </div>
+        </div>
+
+        <form id="eval-form">
+          <div class="field" style="margin-bottom: 0.9rem;">
+            <label for="eval-input">YouTube-URL(s) oder 11-stellige Video-ID(s)</label>
+            <textarea id="eval-input" placeholder="https://www.youtube.com/watch?v=...&#10;https://youtu.be/..."></textarea>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label>Zu testende Watcher</label>
+              <div class="checks">
+                <label class="check-item"><input type="checkbox" class="eval-watcher" value="macro" checked /> Macro</label>
+                <label class="check-item"><input type="checkbox" class="eval-watcher" value="geopol" checked /> GeoPol</label>
+                <label class="check-item"><input type="checkbox" class="eval-watcher" value="country" checked /> Country</label>
+              </div>
+            </div>
+
+            <div class="field" style="max-width: 220px;">
+              <label for="eval-provider">LLM-Provider (Override)</label>
+              <select id="eval-provider">
+                <option value="">Standard (settings.json)</option>
+                <option value="gemini">gemini</option>
+                <option value="openrouter">openrouter</option>
+                <option value="mock">mock (Offline-Test)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row" style="justify-content: space-between; align-items: center;">
+            <label class="check-item">
+              <input id="eval-force" type="checkbox" />
+              Neu evaluieren erzwingen (<code>force_refresh</code>)
+            </label>
+            <button id="btn-eval-submit" class="btn btn-primary" type="submit">In Sandbox evaluieren</button>
+          </div>
+        </form>
+
+        <div id="eval-error" class="banner err hidden" style="margin-top: 0.75rem;"></div>
+        <div id="eval-progress-box" class="progress-box hidden"></div>
+        <details id="eval-logs-wrap" class="hidden" open>
+          <summary>Live-Log (Sandbox-Evaluierung)</summary>
+          <pre id="eval-logs" class="log-box" style="margin-top: 0.6rem;"></pre>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Gespeicherte Evaluierungen</h2>
+            <div class="muted small">Sortiert nach letzter Evaluierung (neueste zuerst).</div>
+          </div>
+          <div class="checks">
+            <a id="btn-open-eval-report" class="btn btn-sm" href="/api/reports/eval_preview.html" target="_blank" rel="noopener">eval_preview.html öffnen</a>
+            <button id="btn-refresh-evals" class="btn btn-sm" type="button">Aktualisieren</button>
+            <button id="btn-clear-evals" class="btn btn-sm btn-danger" type="button">Alle leeren</button>
+          </div>
+        </div>
+        <div id="eval-action-banner" class="banner hidden"></div>
+        <div id="eval-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: CATALOG MANAGEMENT -->
+    <section id="tab-catalog" class="tab-panel">
+      <div class="sub-tabs">
+        <button class="sub-tab-btn active" data-watcher="macro" type="button">MacroWatcher</button>
+        <button class="sub-tab-btn" data-watcher="geopol" type="button">GeoPolWatcher</button>
+        <button class="sub-tab-btn" data-watcher="country" type="button">CountryWatcher</button>
+      </div>
+
+      <div class="form-row" style="justify-content: space-between; align-items: center;">
+        <div class="field" style="max-width: 360px;">
+          <input id="catalog-search" type="text" placeholder="Kanäle oder Analysten filtern (Name, Handle, ID)…" />
+        </div>
+        <button id="btn-refresh-catalog" class="btn" type="button">Katalog neu laden</button>
+      </div>
+
+      <div id="shared-diffs-box"></div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 id="channels-heading">Kanäle</h2>
+            <div id="channels-hint" class="muted small"></div>
+          </div>
+          <button id="btn-add-channel" class="btn btn-primary" type="button">+ Kanal hinzufügen</button>
+        </div>
+        <div id="channels-table-wrap" class="table-wrap"></div>
+      </div>
+
+      <div id="analysts-card" class="card">
+        <div class="card-header">
+          <div>
+            <h2 id="analysts-heading">Analysten</h2>
+            <div class="muted small">Änderungen erzeugen automatisch ein Backup unter <code>data/&lt;watcher&gt;/backups/</code>.</div>
+          </div>
+          <button id="btn-add-analyst" class="btn btn-primary" type="button">+ Analyst hinzufügen</button>
+        </div>
+        <div id="analysts-table-wrap" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: 7-DAY BRIEFING -->
+    <section id="tab-briefing" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>7-Tage-Briefing generieren (Markdown / Substack-ready)</h2>
+            <div class="muted">Kombiniert GeoPolWatcher-, CountryWatcher- und relevante MacroWatcher-Daten für ein Land oder eine Region. Gespeichert unter <code>data/briefings/</code>.</div>
+          </div>
+          <button id="btn-refresh-briefing-targets" class="btn btn-sm" type="button">Targets aktualisieren</button>
+        </div>
+
+        <form id="briefing-form">
+          <div class="form-row">
+            <div class="field" style="max-width: 180px;">
+              <label for="briefing-scope">Auswahltyp</label>
+              <select id="briefing-scope">
+                <option value="country" selected>Land (Country)</option>
+                <option value="region">Region (Macro-Region)</option>
+              </select>
+            </div>
+
+            <div class="field" style="max-width: 240px;">
+              <label for="briefing-target-filter">Filter (Land / Region)</label>
+              <input id="briefing-target-filter" type="text" placeholder="Suchen, z. B. Europe, Iran…" />
+            </div>
+
+            <div class="field">
+              <label for="briefing-target">Land / Region *</label>
+              <select id="briefing-target"></select>
+            </div>
+          </div>
+
+          <div class="form-row" style="justify-content: space-between; align-items: flex-end;">
+            <div class="form-row" style="margin-bottom: 0; flex: 1;">
+              <div class="field" style="max-width: 170px;">
+                <label for="briefing-days">Zeitfenster</label>
+                <select id="briefing-days">
+                  <option value="7" selected>7 Tage</option>
+                  <option value="14">14 Tage</option>
+                  <option value="30">30 Tage</option>
+                </select>
+              </div>
+
+              <div class="field" style="max-width: 190px;">
+                <label for="briefing-language">Sprache</label>
+                <select id="briefing-language">
+                  <option value="en" selected>English (en)</option>
+                  <option value="de">Deutsch (de)</option>
+                </select>
+              </div>
+
+              <div class="field" style="max-width: 220px;">
+                <label for="briefing-provider">LLM-Provider (Override)</label>
+                <select id="briefing-provider">
+                  <option value="">Standard (settings.json)</option>
+                  <option value="gemini">gemini</option>
+                  <option value="openrouter">openrouter</option>
+                  <option value="mock">mock (Offline-Test)</option>
+                </select>
+              </div>
+            </div>
+
+            <button id="btn-briefing-submit" class="btn btn-primary" type="submit">Briefing generieren</button>
+          </div>
+        </form>
+
+        <div id="briefing-error" class="banner err hidden" style="margin-top: 0.75rem;"></div>
+        <div id="briefing-progress-box" class="progress-box hidden"></div>
+        <details id="briefing-logs-wrap" class="hidden">
+          <summary>Live-Log (Briefing)</summary>
+          <pre id="briefing-logs" class="log-box" style="margin-top: 0.6rem;"></pre>
+        </details>
+      </div>
+
+      <div id="briefing-result-card" class="card hidden">
+        <div class="card-header">
+          <div>
+            <h2 id="briefing-res-title">Briefing</h2>
+            <div id="briefing-res-meta" class="muted small"></div>
+          </div>
+          <div class="checks">
+            <button id="btn-briefing-view-preview" class="btn btn-sm btn-primary" type="button">Vorschau</button>
+            <button id="btn-briefing-view-raw" class="btn btn-sm" type="button">Roh-Markdown</button>
+            <button id="btn-briefing-copy" class="btn btn-sm" type="button">Markdown für Substack kopieren</button>
+            <a id="btn-briefing-download" class="btn btn-sm" href="#" download>Als .md laden</a>
+          </div>
+        </div>
+        <div id="briefing-copy-banner" class="banner ok hidden"></div>
+        <div id="briefing-res-kpis" class="kpi-grid"></div>
+        <div id="briefing-preview-box" class="briefing-markdown"></div>
+        <pre id="briefing-raw-box" class="log-box hidden" style="max-height: 600px;"></pre>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Gespeicherte Briefings</h2>
+            <div class="muted small">Bereits erzeugte Briefings unter <code>data/briefings/</code> erneut öffnen oder löschen.</div>
+          </div>
+          <button id="btn-refresh-briefings" class="btn btn-sm" type="button">Aktualisieren</button>
+        </div>
+        <div id="briefing-history-banner" class="banner hidden"></div>
+        <div id="briefing-history-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: REPORTS -->
+    <section id="tab-reports" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Generierte Reports</h2>
+            <div class="muted">Direkter Zugriff auf die vom Backend erzeugten HTML- und Markdown-Reports.</div>
+          </div>
+          <button id="btn-refresh-reports" class="btn" type="button">Aktualisieren</button>
+        </div>
+        <div id="reports-grid" class="grid-3"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: CHANNEL -->
+  <div id="modal-channel" class="modal-backdrop">
+    <div class="modal">
+      <div class="card-header">
+        <h3 id="modal-channel-title">Kanal hinzufügen</h3>
+        <button id="btn-close-channel-modal" class="btn btn-sm" type="button">Schließen</button>
+      </div>
+
+      <div class="banner info small">
+        Optional: YouTube-<code>@Handle</code> oder Kanal-URL eingeben und über den Proxy automatisch in <code>UC...</code>-ID &amp; RSS-URL auflösen.
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="ch-resolve-input">YouTube @Handle oder Kanal-URL</label>
+          <input id="ch-resolve-input" type="text" placeholder="z. B. @LukeGromenFFTT oder https://www.youtube.com/@..." />
+        </div>
+        <button id="btn-resolve-channel" class="btn" type="button">Auflösen</button>
+      </div>
+      <div id="ch-resolve-msg" class="small muted" style="margin-bottom: 0.75rem;"></div>
+
+      <form id="channel-form">
+        <div class="form-row">
+          <div class="field">
+            <label for="ch-id" id="lbl-ch-id">ID (Slug)</label>
+            <input id="ch-id" type="text" required placeholder="z. B. mein_kanal" />
+          </div>
+          <div class="field">
+            <label for="ch-name">Name *</label>
+            <input id="ch-name" type="text" required placeholder="Anzeigename des Kanals" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="ch-handle">Handle</label>
+            <input id="ch-handle" type="text" placeholder="@Handle" />
+          </div>
+          <div id="ch-yt-id-wrap" class="field">
+            <label for="ch-yt-id">YouTube Channel-ID (UC…)</label>
+            <input id="ch-yt-id" type="text" placeholder="UC..." />
+          </div>
+        </div>
+
+        <div id="ch-rss-wrap" class="field" style="margin-bottom: 0.85rem;">
+          <label for="ch-rss">RSS-URL</label>
+          <input id="ch-rss" type="text" placeholder="https://www.youtube.com/feeds/videos.xml?channel_id=UC..." />
+        </div>
+
+        <div id="ch-host-wrap" class="form-row">
+          <div class="field">
+            <label for="ch-host-analyst">Host-Analyst (optional)</label>
+            <select id="ch-host-analyst">
+              <option value="">Kein Host (Gast-/Interview-Kanal)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="ch-geopol-flags" class="checks hidden" style="margin-bottom: 0.85rem;">
+          <label class="check-item"><input id="ch-is-host" type="checkbox" /> <code>is_host_channel</code></label>
+          <label class="check-item"><input id="ch-is-mixed" type="checkbox" /> <code>is_mixed_macro</code></label>
+        </div>
+
+        <div id="ch-country-fields" class="hidden">
+          <div class="form-row">
+            <label class="check-item"><input id="ch-active" type="checkbox" checked /> Aktiv (<code>active</code>)</label>
+          </div>
+          <div class="field" style="margin-bottom: 0.85rem;">
+            <label for="ch-notes">Notizen (<code>notes</code>)</label>
+            <input id="ch-notes" type="text" placeholder="Optionale Hinweise zum Kanal" />
+          </div>
+        </div>
+
+        <div id="ch-form-err" class="banner err hidden"></div>
+        <div class="actions-end">
+          <button id="btn-cancel-channel" class="btn" type="button">Abbrechen</button>
+          <button class="btn btn-primary" type="submit">Speichern</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ANALYST -->
+  <div id="modal-analyst" class="modal-backdrop">
+    <div class="modal">
+      <div class="card-header">
+        <h3 id="modal-analyst-title">Analyst hinzufügen</h3>
+        <button id="btn-close-analyst-modal" class="btn btn-sm" type="button">Schließen</button>
+      </div>
+
+      <form id="analyst-form">
+        <div class="form-row">
+          <div class="field">
+            <label for="an-name">Name *</label>
+            <input id="an-name" type="text" required placeholder="z. B. Jane Doe" />
+          </div>
+          <div class="field">
+            <label for="an-id">ID (Slug) *</label>
+            <input id="an-id" type="text" required placeholder="z. B. jane_doe" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="an-company">Organisation / Firma *</label>
+            <input id="an-company" type="text" required placeholder="z. B. Geo Institute" />
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom: 0.85rem;">
+          <label for="an-aliases">Aliases (kommagetrennt)</label>
+          <input id="an-aliases" type="text" placeholder="Jane Doe, Doe" />
+        </div>
+
+        <div class="field" style="margin-bottom: 0.85rem;">
+          <label for="an-host-channels">Host-Kanäle (kommagetrennt)</label>
+          <input id="an-host-channels" type="text" placeholder="z. B. Jane Doe Podcast" />
+        </div>
+
+        <div class="checks" style="margin-bottom: 0.85rem;">
+          <label class="check-item"><input id="an-is-host" type="checkbox" /> <code>is_host_channel</code></label>
+        </div>
+
+        <div id="an-form-err" class="banner err hidden"></div>
+        <div class="actions-end">
+          <button id="btn-cancel-analyst" class="btn" type="button">Abbrechen</button>
+          <button class="btn btn-primary" type="submit">Speichern</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EVAL ADOPTION -->
+  <div id="modal-eval-adopt" class="modal-backdrop">
+    <div class="modal" style="max-width: 720px;">
+      <div class="card-header">
+        <div>
+          <h3 id="adopt-modal-title">Aus Sandbox übernehmen</h3>
+          <div id="adopt-modal-subtitle" class="muted small"></div>
+        </div>
+        <button id="btn-close-adopt-modal" class="btn btn-sm" type="button">Schließen</button>
+      </div>
+
+      <form id="eval-adopt-form">
+        <div class="adopt-modes">
+          <label class="adopt-mode-card" data-mode-card="single">
+            <input type="radio" name="adopt-mode" value="single" checked />
+            <div>
+              <strong>1. Nur Einzel-Ingestion (<code>promote</code>)</strong>
+              <div class="muted small">Übernimmt nur dieses Video (0 extra Tokens). Katalog bleibt unverändert.</div>
+            </div>
+          </label>
+
+          <label class="adopt-mode-card" data-mode-card="host_channel">
+            <input type="radio" name="adopt-mode" value="host_channel" />
+            <div>
+              <strong>2. Kanal als Host-Kanal (+ Einzel-Ingestion)</strong>
+              <div id="adopt-desc-host" class="muted small">Legt verknüpften Host-Analysten (<code>is_host_channel: true</code>) + Kanal (<code>host_analyst_id</code>) an → künftig wird jede Folge ausgewertet.</div>
+            </div>
+          </label>
+
+          <label class="adopt-mode-card" data-mode-card="guest_channel">
+            <input type="radio" name="adopt-mode" value="guest_channel" />
+            <div>
+              <strong>3. Kanal als Gast-/Interview-Kanal (+ Einzel-Ingestion)</strong>
+              <div id="adopt-desc-guest" class="muted small">Legt nur den Kanal (<code>host_analyst_id: null</code>) an → künftig nur Folgen mit bekannten Analysten.</div>
+            </div>
+          </label>
+
+          <label class="adopt-mode-card" data-mode-card="analyst_only">
+            <input type="radio" name="adopt-mode" value="analyst_only" />
+            <div>
+              <strong>4. Nur Analyst-Übernahme (+ Einzel-Ingestion)</strong>
+              <div id="adopt-desc-analyst" class="muted small">Legt Analysten (<code>is_host_channel: false</code>) an, ohne den Kanal zu abonnieren → Gastauftritte auf überwachten Kanälen.</div>
+            </div>
+          </label>
+        </div>
+
+        <div id="adopt-existing-note" class="banner info small hidden"></div>
+
+        <div id="adopt-channel-section" class="hidden" style="margin-top: 0.75rem;">
+          <h4 style="margin: 0 0 0.5rem; font-size: 0.92rem;">Kanal-Konfiguration</h4>
+          <div class="form-row">
+            <div class="field">
+              <label for="adopt-ch-id" id="lbl-adopt-ch-id">Kanal-ID (Slug) *</label>
+              <input id="adopt-ch-id" type="text" placeholder="z. B. industriemagazin" />
+            </div>
+            <div class="field">
+              <label for="adopt-ch-name">Kanal-Name *</label>
+              <input id="adopt-ch-name" type="text" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label for="adopt-ch-handle">Handle</label>
+              <input id="adopt-ch-handle" type="text" placeholder="@Handle" />
+            </div>
+            <div id="adopt-yt-id-wrap" class="field">
+              <label for="adopt-ch-yt-id">YouTube Channel-ID (UC…)</label>
+              <div class="checks" style="gap: 0.4rem;">
+                <input id="adopt-ch-yt-id" type="text" style="flex: 1;" placeholder="UC..." />
+                <button id="btn-adopt-resolve" class="btn btn-sm" type="button">Auflösen</button>
+              </div>
+            </div>
+          </div>
+          <div id="adopt-resolve-msg" class="muted small" style="margin-bottom: 0.5rem;"></div>
+          <div id="adopt-geopol-opts" class="checks hidden" style="margin-bottom: 0.65rem;">
+            <label class="check-item"><input id="adopt-ch-mixed" type="checkbox" /> <code>is_mixed_macro</code> (Mixed Macro/GeoPol)</label>
+          </div>
+          <div id="adopt-country-opts" class="hidden">
+            <div class="checks" style="margin-bottom: 0.5rem;">
+              <label class="check-item"><input id="adopt-ch-active" type="checkbox" checked /> Aktiv (<code>active</code>)</label>
+            </div>
+            <div class="field" style="margin-bottom: 0.65rem;">
+              <label for="adopt-ch-notes">Notizen (<code>notes</code>)</label>
+              <input id="adopt-ch-notes" type="text" />
+            </div>
+          </div>
+        </div>
+
+        <div id="adopt-analyst-section" class="hidden" style="margin-top: 0.75rem;">
+          <h4 id="adopt-analyst-heading" style="margin: 0 0 0.5rem; font-size: 0.92rem;">Analyst-Konfiguration</h4>
+          <div id="adopt-speakers-chips" class="checks hidden" style="margin-bottom: 0.55rem;"></div>
+          <div id="adopt-speaker-hint" class="muted small hidden" style="margin-bottom: 0.45rem;"></div>
+          <div class="form-row">
+            <div class="field">
+              <label for="adopt-an-id">Analyst-ID (Slug) *</label>
+              <input id="adopt-an-id" type="text" placeholder="z. B. industriemagazin" />
+            </div>
+            <div class="field">
+              <label for="adopt-an-name">Analyst-Name *</label>
+              <input id="adopt-an-name" type="text" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label for="adopt-an-company">Organisation / Firma</label>
+              <input id="adopt-an-company" type="text" />
+            </div>
+            <div class="field">
+              <label for="adopt-an-aliases">Aliases (kommagetrennt)</label>
+              <input id="adopt-an-aliases" type="text" />
+            </div>
+          </div>
+        </div>
+
+        <div id="adopt-promote-wrap" class="checks" style="margin: 0.75rem 0;">
+          <label class="check-item">
+            <input id="adopt-include-promote" type="checkbox" checked />
+            Dieses Video direkt als Einzel-Ingestion in Produktion übernehmen (0 extra Tokens)
+          </label>
+        </div>
+
+        <div id="adopt-form-err" class="banner err hidden"></div>
+        <div class="actions-end">
+          <button id="btn-cancel-adopt" class="btn" type="button">Abbrechen</button>
+          <button id="btn-submit-adopt" class="btn btn-primary" type="submit">Übernehmen</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
